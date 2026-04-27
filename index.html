@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>Genealogia Pajeuzense</title>
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css"/>
+
+  <style>
+    .leaflet-popup-content-wrapper {
+      background: white;
+      color: black;
+      border-radius: 10px;
+      border: 2px solid black;
+      box-shadow: none;
+    }
+
+    .leaflet-popup-tip {
+      background: white;
+      border: 2px solid black;
+    }
+
+    .leaflet-popup-content {
+      text-align: justify;
+      line-height: 1.5;
+      font-size: 14px;
+      max-width: 260px;
+    }
+
+    body {
+      margin: 0;
+      font-family: Arial;
+      background: #111;
+      color: white;
+      text-align: center;
+      overflow: hidden;
+    }
+
+    #map {
+      height: calc(100vh - 60px);
+      width: 100%;
+    }
+
+    .topo {
+      padding: 2px;
+      background: #000;
+    }
+
+    input {
+      padding: 8px;
+      width: 200px;
+      border-radius: 5px;
+      border: none;
+    }
+
+    button {
+      padding: 8px 12px;
+      border: none;
+      background: red;
+      color: white;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+
+<body>
+
+<div class="topo">
+  <h2 style="display:flex; align-items:center; justify-content:center; gap:8px;">
+    <img src="icone.png" style="width:50px;">
+    Genealogia
+  </h2>
+  <input type="text" id="sobrenome" placeholder="Digite um sobrenome ou fazenda">
+  <button onclick="buscar()">Buscar</button>
+</div>
+
+<div id="map"></div>
+
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet.heat/dist/leaflet-heat.js"></script>
+
+<script>
+// ================= MAPA =================
+const mapa = L.map('map', {
+  crs: L.CRS.Simple,
+  minZoom: -5,
+  maxZoom: 2,
+  doubleClickZoom: false
+});
+
+const largura = 1491;
+const altura = 1054;
+const bounds = [[0, 0], [altura, largura]];
+
+L.imageOverlay('mapa.png', bounds, {
+  interactive: false
+}).addTo(mapa);
+
+mapa.fitBounds(bounds);
+
+// ================= DADOS =================
+let dados = {};
+let heat;
+let marcadores = [];
+let dadosCarregados = false;
+
+function normalizar(texto) {
+  return texto.toLowerCase().trim();
+}
+
+// ================= LER CSV =================
+fetch('dados.csv')
+.then(res => res.text())
+.then(text => {
+
+  const linhas = text.split(/\r?\n/);
+
+  linhas.forEach((linha, i) => {
+
+    if (i === 0 || !linha.trim()) return;
+
+    // 🔥 aceita ; ou ,
+    const partes = linha.split(/;|,/);
+
+    if (partes.length < 5) return;
+
+    const sobrenome = partes[0];
+    const lat = parseFloat(partes[1]);
+    const lng = parseFloat(partes[2]);
+    const intensidade = parseFloat(partes[3]);
+    const textoLocal = partes.slice(4).join(';');
+
+    const chave = normalizar(sobrenome);
+
+    if (!dados[chave]) dados[chave] = [];
+
+    const ponto = {
+      lat,
+      lng,
+      intensidade,
+      local: textoLocal
+    };
+
+    dados[chave].push(ponto);
+
+    // marcador invisível com popup
+    const marcador = L.marker([lat, lng], {
+      icon: L.divIcon({
+        className: '',
+        html: '<div style="width:40px;height:40px;"></div>',
+        iconSize: [40,40],
+        iconAnchor: [20,20]
+      })
+    })
+    .addTo(mapa)
+    .bindPopup(`<div>${textoLocal}</div>`);
+
+    marcadores.push(marcador);
+
+  });
+
+  console.log("DADOS CARREGADOS:", dados);
+
+  dadosCarregados = true;
+});
+
+// ================= BUSCAR =================
+function buscar() {
+  const termo = normalizar(
+    document.getElementById('sobrenome').value
+  );
+
+  if (!dadosCarregados) {
+    alert("Aguarde, carregando dados...");
+    return;
+  }
+
+  if (heat) mapa.removeLayer(heat);
+
+  let resultados = [];
+
+  // 🔍 busca por sobrenome
+  if (dados[termo]) {
+    resultados = dados[termo];
+  }
+
+  // 🔍 busca por nome da fazenda
+  Object.values(dados).forEach(lista => {
+    lista.forEach(p => {
+      if (normalizar(p.local).includes(termo)) {
+        resultados.push(p);
+      }
+    });
+  });
+
+  if (resultados.length === 0) {
+    alert("Nada encontrado 😢");
+    return;
+  }
+
+  const pontosHeat = resultados.map(p => [p.lat, p.lng, p.intensidade]);
+
+  heat = L.heatLayer(pontosHeat, {
+    radius: 10,
+    blur: 6,
+    max: 20,
+    minOpacity: 1,
+    gradient: {
+      0.1: '#00ff00',
+      0.5: '#00cc00',
+      1.0: '#006600'
+    }
+  }).addTo(mapa);
+
+  // 🔥 ZOOM AUTOMÁTICO
+  const grupo = L.featureGroup(
+    resultados.map(p => L.marker([p.lat, p.lng]))
+  );
+
+  mapa.fitBounds(grupo.getBounds(), { padding: [50, 50] });
+}
+
+// ================= ENTER =================
+document.getElementById('sobrenome').addEventListener('keydown', function(e) {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    buscar();
+  }
+});
+
+// ================= CLIQUE NO MAPA =================
+mapa.on('click', function(e) {
+  console.log("Lat:", Math.round(e.latlng.lat),
+              "Lng:", Math.round(e.latlng.lng));
+});
+</script>
+
+</body>
+</html>
